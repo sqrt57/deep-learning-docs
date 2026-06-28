@@ -1,67 +1,88 @@
 # T1 — Train/Test Split
 
-**Depends on:** D1 (CharTokenizer extraction) — tokenizer must be built from train names only.
+**Depends on:** D1 (done) — tokenizer must be built from train names only.
 
 ## Problem
 
-`Trainer` evaluates loss on the current training batch. All reported losses in the models table are train losses — meaningless for comparing generalization.
+`Trainer` evaluates loss on the current training batch. All reported losses are train losses — meaningless for comparing generalization.
 
-## Spec
+## Design
+
+Split the raw name list before building the tokenizer or tensors. Tokenizer is fit on train names only.
 
 ### Split
 
-- Shuffle the raw name list with a fixed seed, then slice: 90% train, 10% test.
-- Split at the name level (before feature/label construction) so no name appears in both sets.
-- Split ratio and seed configurable; defaults: `train_frac=0.9`, `split_seed=42`.
+- Shuffle `list[str]` with a fixed seed, slice 90% train / 10% test.
+- Split at the name level so no name appears in both sets.
+- `train_frac=0.9`, `split_seed=42` as defaults.
 
-### Interface changes
+## Interface changes
 
 **`dataset.py`**
 
 ```python
-# New: returns two Dataset instances
-def split_dataset(dataset: Dataset, train_frac: float, seed: int) -> tuple[Dataset, Dataset]:
+def split_names(
+    names: list[str],
+    train_frac: float = 0.9,
+    seed: int = 42,
+) -> tuple[list[str], list[str]]:
     ...
+
+def uk_towns_and_counties_split(
+    data_path: str,
+    train_frac: float = 0.9,
+    seed: int = 42,
+) -> tuple[Batch, Batch, CharTokenizer]:
+    names = uk_towns_and_counties_list(data_path)
+    train_names, test_names = split_names(names, train_frac, seed)
+    tokenizer = CharTokenizer(train_names)
+    return make_dataset(train_names, tokenizer), make_dataset(test_names, tokenizer), tokenizer
 ```
 
-`Dataset` already holds a list of names and builds tensors from them — `split_dataset` slices that list and constructs two `Dataset` instances.
+`uk_towns_and_counties` (no-split version) stays for notebooks that don't need split yet.
 
 **`train.py`**
 
-`Hyper` gains an optional `test_dataset` field (or `Trainer` receives it separately). After the final training step, `Trainer.run_scenario()` calls `calculate_loss(test_dataset, model)` and includes test loss in `Result`.
+`Trainer.__init__` gains `test_data: Batch | None = None`. After the final training step, `run_scenario` calls `calculate_loss(test_data, model)` if provided.
 
-**`Result`**
+`Result` gains `test_loss: float | None` (None when no test data passed).
 
-Add `test_loss: float` field alongside existing `train_loss`.
+**Notebooks**
 
-### What does not change
+Switch from `uk_towns_and_counties` to `uk_towns_and_counties_split`. Pass `test_data` to `Trainer`. Print `r.test_loss` alongside train loss.
 
-- `InfiniteDataLoader` samples only from the train `Dataset`.
-- `calculate_loss` is unchanged — already does full-dataset no-grad loss; just called on the test split.
+## What does not change
+
+- `InfiniteDataLoader` samples only from the train `Batch`.
+- `calculate_loss` unchanged.
 - No val split yet (T2).
 
 ## Acceptance criteria
 
 - Test loss reported at end of every training run.
-- Test set never touched during training or hyperparameter selection.
+- Test set never touched during training.
 - `test_loss > train_loss` for all models (basic leakage sanity check).
-- Test set size ≈ 3,724 names (10% of 37,238).
+- Test set size ≈ 10% of total names.
 
 ## Verification
 
 ```python
-train_ds, test_ds = split_dataset(full_ds, train_frac=0.9, seed=42)
-assert len(set(train_ds.names) & set(test_ds.names)) == 0  # no overlap
-assert abs(len(test_ds.names) / len(full_ds.names) - 0.1) < 0.01
+from namegen.dataset import split_names, uk_towns_and_counties_list
+
+names = uk_towns_and_counties_list('../data')
+train_names, test_names = split_names(names, train_frac=0.9, seed=42)
+assert len(set(train_names) & set(test_names)) == 0
+assert abs(len(test_names) / len(names) - 0.1) < 0.01
 ```
 
 ## Implementation steps
 
-1. Add `split_dataset(dataset, train_frac, seed)` to `dataset.py`.
-2. Add unit test for no-overlap and correct sizes.
-3. Update `Trainer` / `Hyper` to accept and use test dataset.
-4. Add `test_loss` to `Result`; log it after final step.
-5. Retrain all models; update README models table with corrected test losses.
+1. Add `split_names` and `uk_towns_and_counties_split` to `dataset.py`; export from `__all__`.
+2. Add unit tests: no-overlap, correct sizes.
+3. Update `Trainer.__init__` to accept `test_data: Batch | None = None`; compute `test_loss` in `run_scenario`.
+4. Add `test_loss: float | None` to `Result`.
+5. Update notebooks to use `uk_towns_and_counties_split` and log test loss.
+6. Retrain all models; update README with test losses.
 
 ## Estimate
 
