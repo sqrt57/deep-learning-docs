@@ -14,42 +14,45 @@ Split the raw name list before building the tokenizer or tensors. Tokenizer is f
 
 - Shuffle `list[str]` with a fixed seed, slice 90% train / 10% test.
 - Split at the name level so no name appears in both sets.
-- `train_frac=0.9`, `split_seed=42` as defaults.
+- `train_frac=0.9`, `seed=None` as defaults. `None` draws a random seed at call time.
 
 ## Interface changes
 
 **`dataset.py`**
 
 ```python
+Dataset = namedtuple("Dataset", "train test tokenizer")
+# train: Batch, test: Batch, tokenizer: CharTokenizer
+
 def split_names(
     names: list[str],
     train_frac: float = 0.9,
-    seed: int = 42,
+    seed: int | None = None,
 ) -> tuple[list[str], list[str]]:
     ...
 
 def uk_towns_and_counties_split(
     data_path: str,
     train_frac: float = 0.9,
-    seed: int = 42,
-) -> tuple[Batch, Batch, CharTokenizer]:
+    seed: int | None = None,
+) -> Dataset:
     names = uk_towns_and_counties_list(data_path)
     train_names, test_names = split_names(names, train_frac, seed)
     tokenizer = CharTokenizer(train_names)
-    return make_dataset(train_names, tokenizer), make_dataset(test_names, tokenizer), tokenizer
+    return Dataset(make_batch(train_names, tokenizer), make_batch(test_names, tokenizer), tokenizer)
 ```
 
 `uk_towns_and_counties` (no-split version) stays for notebooks that don't need split yet.
 
 **`train.py`**
 
-`Trainer.__init__` gains `test_data: Batch | None = None`. After the final training step, `run_scenario` calls `calculate_loss(test_data, model)` if provided.
+`Trainer.__init__` takes `dataset: Dataset` instead of `data: Batch` + `test_data: Batch | None`. After the final training step, `run_scenario` evaluates `dataset.test`.
 
 `Result` gains `test_loss: float | None` (None when no test data passed).
 
 **Notebooks**
 
-Switch from `uk_towns_and_counties` to `uk_towns_and_counties_split`. Pass `test_data` to `Trainer`. Print `r.test_loss` alongside train loss.
+Switch from `uk_towns_and_counties` to `uk_towns_and_counties_split`. Pass `Dataset` to `Trainer`. Print `r.test_loss` alongside train loss.
 
 ## What does not change
 
@@ -70,7 +73,7 @@ Switch from `uk_towns_and_counties` to `uk_towns_and_counties_split`. Pass `test
 from namegen.dataset import split_names, uk_towns_and_counties_list
 
 names = uk_towns_and_counties_list('../data')
-train_names, test_names = split_names(names, train_frac=0.9, seed=42)
+train_names, test_names = split_names(names, train_frac=0.9, seed=0)
 assert len(set(train_names) & set(test_names)) == 0
 assert abs(len(test_names) / len(names) - 0.1) < 0.01
 ```

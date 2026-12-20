@@ -36,7 +36,7 @@ Status: `todo` · `in progress` · `done` · `blocked`
 
 ## T1 — Train/test split
 
-**Status:** todo
+**Status:** done
 
 **Description:** Hold out a test set and report test loss after training. Currently eval runs on the training batch, so no metric is meaningful until this is fixed.
 
